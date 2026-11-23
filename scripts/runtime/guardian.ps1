@@ -1418,7 +1418,36 @@ function Notify-Admin
 }
 
 # ---------------- 等人扫码：盯着登录状态，扫上就恢复 ----------------
-# NapCat 在等待扫码时会每 2 分钟自动换一张新码，所以这里不需要自己刷新。
+# 早期假设"NapCat 会每 2 分钟自动换码"，但 2026-11-23 实测会停滞；主循环里的
+# Invoke-QrRefreshIfStalled 会在码文件长时间不动时主动调 WebUI 刷新接口。
+# ---------------- 二维码停滞时主动刷新 ----------------
+# 2026-11-23 实测：NapCat 停在"等待扫码"时**并不总会**每 2 分钟自动换码（20:49 之后 7 分钟
+# 文件都没动，而 POST /api/QQLogin/RefreshQRcode 一调就出新码）。用户手里如果拿到的是已经
+# 失效的旧码，扫码会失败并提示过期。所以这里做兜底：码文件超过 180 秒没更新、且距上次主动
+# 刷新超过 300 秒，就自己刷一次，保证"随手扫"时手里那张是活的。
+function Invoke-QrRefreshIfStalled
+{
+    $now = Get-Date
+    if (($now - $script:LastQrRefreshAt).TotalSeconds -lt 300) { return }
+    if (-not (Test-Path $QR_FILE)) { return }
+    $ageSec = [int]($now - (Get-Item $QR_FILE).LastWriteTime).TotalSeconds
+    if ($ageSec -lt 180) { return }
+
+    try
+    {
+        $headers = Get-WebUIHeaders
+        $r = Invoke-RestMethod -Uri ($WEBUI_API + "/api/QQLogin/RefreshQRcode") -Method Post `
+                -Headers $headers -Body '{}' -ContentType "application/json" -TimeoutSec 20
+        $script:LastQrRefreshAt = $now
+        $code = if ($null -ne $r.code) { [string]$r.code } else { "?" }
+        Write-Log ("QR code stalled for " + $ageSec + "s - refreshed via WebUI (code=" + $code + ")")
+    }
+    catch
+    {
+        Write-Log ("QR refresh failed: " + $_.Exception.Message) "Yellow"
+    }
+}
+
 function Wait-Scan
 {
     Notify-Admin
@@ -1826,6 +1855,7 @@ $script:RecoveryCause = ""                        # 本次恢复的触发原因�
 $script:RecoveryPath = ""                         # 本次恢复走的路径（fast/staged/launch/worker/wait_scan）
 $script:LastResetAt  = [DateTime]::MinValue   # 上次"连接重置"的时间（发送失败探测限频）
 $script:KickSeen     = $false                 # 本掉线事件里是否已从日志确认 [KickedOffLine]
+$script:LastQrRefreshAt = [DateTime]::MinValue  # 上次主动刷新二维码的时间（防止等待扫码时码不换）
 $script:WasHealthy   = $null                  # 上一轮的健康状态（$null = 本进程还没判断过）（用于检测 false->true 跃迁，重置会话起点）
 $script:UnhealthyLogged   = $false            # 本次掉线是否已经记过 unhealthy 日志（限频用）
 $script:LastUnhealthyLog  = [DateTime]::MinValue
@@ -1948,6 +1978,7 @@ while ($true)
     }
     $zombie = ($null -ne $lsNow) -and $lsNow.login -and ($lsNow.err -match "失效|重新登录|expired|过期")
     $healthy = $online -and (-not $zombie)
+    if (-not $healthy) { Invoke-QrRefreshIfStalled }
 
     if ($healthy)
     {
