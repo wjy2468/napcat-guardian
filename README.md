@@ -420,6 +420,7 @@ napcat-guardian/
 │   │   ├── smoke-test.ps1           # 冒烟测试
 │   │   ├── check-sync.ps1           # 核对仓库副本与生产目录是否一致
 │   │   ├── incident-snapshot.ps1    # 掉线现场取证
+│   │   ├── restart_napcat.ps1       # 投递 force-relaunch 标志，由守护完成完整重启
 │   │   ├── network_fix.ps1          # 关闭 WiFi 网卡省电，网络更稳
 │   │   └── validate-repo.ps1        # 编码/语法/密钥泄露 CI 校验
 │   └── research/                    # 研究与实验（不参与常驻）
@@ -768,6 +769,17 @@ snapshot: D:\napcat\incidents\20261115-143014
 ```
 
 部署时把这个脚本和 `guardian.ps1` 放在**同一目录**（或放在 `-Root` 下），守护两处都会找。
+### 17. 手动完整重启：`restart_napcat.ps1`
+
+`guardian.ps1` 内部重启 QQ 时知道该结束哪一棵进程树、用哪个 UIN 重新注入；手工 `taskkill /f /im QQ.exe` 会把桌面上的个人 QQ 一起杀掉。所以手工重启走这个脚本：
+
+```powershell
+.\scripts\ops\restart_napcat.ps1            # 默认等 420 秒
+```
+
+它只往 `D:\napcat\force-relaunch.flag` 投一个标记，由守护在下一轮把完整重启做完（Phase D），然后轮询 `guardian.heartbeat` 与 `metrics.json` 直到恢复在线。退出码：`0` 恢复成功、`1` 超时、`2` 守护没在跑（标记没人消费）。
+
+网页控制台的「全量重启 NapCat」调用的也是它（`web/server.js` 的 `restartScript`）。
 ## 关键踩坑记录
 
 这些是我们实际验证过、确认"走不通"的方向，避免你重复踩坑：

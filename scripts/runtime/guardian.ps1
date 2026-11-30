@@ -1978,7 +1978,9 @@ while ($true)
     }
     $zombie = ($null -ne $lsNow) -and $lsNow.login -and ($lsNow.err -match "失效|重新登录|expired|过期")
     $healthy = $online -and (-not $zombie)
-    if (-not $healthy) { Invoke-QrRefreshIfStalled }
+    # 只在"确实没登录"（等待扫码）时刷新二维码；假在线/僵死时 NapCat 仍自认已登录，
+    # 这时刷新接口不会产出新码，还会造成日志噪音。
+    if (-not $healthy -and -not $lsNow.login) { Invoke-QrRefreshIfStalled }
 
     if ($healthy)
     {
