@@ -8,8 +8,26 @@
 
 ---
 
+![NapCat 机器人控制台](docs/screenshots/console.png)
+
+> 控制台（可选组件）：机器人状态、扫码通道、AstrBot 与守护进程健康、被踢历史、日志检索与受保护动作，一屏看完。
+
+## 项目亮点
+
+| 维度 | 做法 | 可验证的证据 |
+|------|------|--------------|
+| **三种掉线分开治** | 网络层断流、服务端踢线、僵死态，各走各的恢复路径，不搞"一掉就杀进程" | `docs/掉线取证.md` 的逐次复盘 |
+| **防重启风暴** | 单次恢复 + 120 分钟熔断；登录态明确失效时只提示扫码，不空转重启 | 日志里的 `circuit open until` |
+| **不误杀桌面 QQ** | 只结束 NapCat 自己拉起的进程树 | `Get-NapCatOwnedPids` / `docs/常见问题.md` |
+| **假在线能发现** | `get_status.online` 之外，再用探针响应 `status=failed` 与登录态双判据 | `docs/掉线取证.md` 里 50 分钟盲区的复盘 |
+| **恢复过程可审计** | `metrics.json`、`kick.log`、掉线现场快照、每日报表 | `scripts/ops/incident-snapshot.ps1` |
+| **可复现的工程质量** | CI 校验编码/语法/密钥；9 项源码断言 + 7 场景状态机回放 | `.github/workflows/validate.yml` |
+
+**硬指标（2026-11-30）**：72 次提交 · 约 1 万行 · 源码自检 9/9 · 恢复场景 7/7 · 文档相对链接 0 失效 · MIT。
+
 ## 目录
 
+- [项目亮点](#项目亮点)
 - [这是什么问题](#这是什么问题)
 - [工作原理](#工作原理)
 - [NapCat 和 AstrBot 各需要改什么](#napcat-和-astrbot-各需要改什么)
@@ -25,6 +43,7 @@
 - [o3HookMode 实验 Runbook](docs/实验-o3HookMode.md)
 - [被踢取证（2026-11-20）](docs/取证-2026-11-20.md)
 - [代码审查须知（AGENTS.md）](AGENTS.md)
+- [安全策略（SECURITY.md）](SECURITY.md)
 - [免责声明](#免责声明)
 
 ---
