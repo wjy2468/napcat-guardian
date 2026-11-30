@@ -1,6 +1,6 @@
-﻿# NapCat Guardian
+# NapCat Guardian
 
-> 一套让 Windows 上的第三方 QQ 机器人（NapCat + AstrBot）**稳定长期挂机**的方案：保活探针 + 分场景自动恢复 + 防重启风暴熔断，**开机自动拉起**、被踢下线也能自己救回来，真正做到无人值守。
+> 一套让 Windows 上的第三方 QQ 机器人（NapCat + AstrBot）**稳定长期挂机**的方案：保活探针 + 分场景自动恢复 + 防重启风暴熔断。开机登录后自动拉起；网络断流、进程僵死这类能自己处理的自动处理，需要重新授权（被踢、登录态失效）时通知你扫码，并把每次处理过程记进状态文件与日志。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Platform: Windows](https://img.shields.io/badge/Platform-Windows-0078D4.svg)](https://github.com/)
@@ -21,7 +21,7 @@
 | **不误杀桌面 QQ** | 只结束 NapCat 自己拉起的进程树 | `Get-NapCatOwnedPids` / `docs/常见问题.md` |
 | **假在线能发现** | `get_status.online` 之外，再用探针响应 `status=failed` 与登录态双判据 | `docs/掉线取证.md` 里 50 分钟盲区的复盘 |
 | **恢复过程可审计** | `metrics.json`、`kick.log`、掉线现场快照、每日报表 | `scripts/ops/incident-snapshot.ps1` |
-| **可复现的工程质量** | CI 校验编码/语法/密钥；9 项源码断言 + 7 场景状态机回放 | `.github/workflows/validate.yml` |
+| **可复现的工程质量** | CI 校验编码/语法/密钥；10 项源码断言 + 8 场景状态机回放 | `.github/workflows/validate.yml` |
 
 **硬指标（v1.0.0，2026-11-30）**：70+ 次提交 · 约 1 万行 · 源码自检 9/9 · 恢复场景 7/7 · 文档相对链接 0 失效 · MIT。
 
@@ -52,7 +52,7 @@
 
 用 NapCat（以及 Lagrange 等第三方协议）在自己的电脑上挂 QQ 机器人，掉线有三种完全不同的形态，**混为一谈是绝大多数守护脚本越救越糟的原因**：
 
-| 形态 | 日志特征 | 真实原因 | 正确处理 |
+| 形态 | 日志特征 | 可观测信号 | 正确处理 |
 |------|----------|----------|----------|
 | **网络层断流** | `EventChecker Failed ... {"result": 1006514, "errMsg": "网络连接异常!"}`，随后 `账号状态变更为离线`，**没有** `KickedOffLine` | NAT/路由器回收空闲长连接、WiFi 抖动 | 复活连接（重启 worker，保留 QQ 与登录票，免扫码） |
 | **服务端踢线** | `[KickedOffLine] [下线通知] 你的账号当前登录已失效，请重新登录。` | 同账号在别处登录（手机切号最常见）、风控判定异常 | 快速登录；不行就扫码，**不要反复重启** |
@@ -65,7 +65,7 @@
 - **重启风暴**：守护脚本靠扫（累积的）日志关键字判断状态 → 误判 → 每几分钟杀一次进程 → 连续无效登录尝试 → 腾讯风控直接冻结账号。
 - **杀错进程**：`taskkill /f /im QQ.exe` 会把用户桌面上正在用的大号 QQ 一起杀掉。
 
-本项目就是把这些坑全部填掉，让机器人真正无人值守。
+本项目就是把这些坑全部填掉：能自动恢复的按故障类型自动恢复，需要人介入的（重新授权）第一时间通知你扫码，而不是空转重启。
 
 ## 工作原理
 
@@ -121,8 +121,19 @@
 | **真的被踢**（日志出现 `[KickedOffLine]`） | **跳过宽限期和快速登录，直接全量重启**（见下） |
 | **worker 卡死** | `RestartNapCat`（不杀 QQ，保留登录票） |
 | **以上都无效** | 最后才全量重启（按进程树精确杀 + 重新注入） |
-| **已有新码在等扫码**（10 分钟内生成） | **绝不重启**，只提示扫码，避免冲掉你正看着的那张码 |
+| **已有新码在等扫码**（3 分钟内生成，或正在等待扫码） | **绝不重启**，只提示扫码，避免冲掉你正看着的那张码 |
 | **登录态确认失效 / 需要扫码** | 停止折腾，写状态文件 + 邮件（带二维码附件）+ 弹窗，等人扫码 |
+
+```mermaid
+flowchart TD
+    A{"机器人不回消息，先看什么？"} -->|"探针响应 status=failed / 日志 1006514"| B["重启 worker，保留登录票"]
+    A -->|"isLogin=true 但 loginError 说失效"| B
+    A -->|"日志出现 KickedOffLine"| C["直接全量重启（跳过 A/B/C）"]
+    B --> D{"复判：登录成功且没有登录错误？"}
+    C --> D
+    D -->|"是"| E["继续监测并记 metrics"]
+    D -->|"否，需要重新授权"| F["通知扫码，不空转重启"]
+```
 
 > 关键原则：**能不杀进程就不杀，能不打断就不打断。**
 > - WiFi 短暂波动（`1006514 网络连接异常`）几秒到十几秒会自行恢复，一发现离线就强杀 QQ，反而会让快速登录凭证失效、逼你重新扫码；
@@ -138,11 +149,11 @@
 | `RestartNapCat`（worker 重启） | `isLogin=false`、`loginError` 为空 → **停在二维码页，必须扫码** |
 | 完整重启（杀 QQ → launcher） | 在票据还有效时能直接登回来（07:33、12:52 两次实测），日志 `logged in.` |
 
-这套 14 分钟里有一半花在注定失败的步骤上。所以现在：**看到 `[KickedOffLine]` 就直接跳到 Phase D**，恢复时间从 ~14 分钟压到 3–5 分钟。
+这套 14 分钟里有一半花在注定失败的步骤上。所以现在：**看到 `[KickedOffLine]` 就直接跳到 Phase D**。在有记录的案例里，恢复耗时从 staged 的约 463 秒（中位）降到 113 秒（2026-11-15 实测 `cause=kick, path=fast`）；样本仅限于本机日志，不代表其他部署。
 
 **关于"主动续期"（已关闭）**
 
-14 次被踢的会话存活时长：121/137/50/35/26/116/117/18/109/117/121/117/121/112 分钟 —— 中位 117、10/14 落在 109–121，很像登录票据的约 2 小时有效期。于是试过"活满 100 分钟就主动 `RestartNapCat` 续期"，结果 worker 重启后同样停在二维码（票据不被复用），等于强制扫码一次，比被踢更糟。**该功能默认关闭**（`$PROACTIVE_REFRESH_MIN = 0`），代码保留供以后 NapCat 行为变化时再试。
+14 次被踢的会话存活时长：121/137/50/35/26/116/117/18/109/117/121/117/121/112 分钟 —— 中位 117、9/14 落在 109–121，很像登录票据的约 2 小时有效期（样本来自本机日志，口径为 `kick.log` 的「会话时长」，统计截止 2026-11-20）。于是试过"活满 100 分钟就主动 `RestartNapCat` 续期"，结果 worker 重启后同样停在二维码（票据不被复用），等于强制扫码一次，比被踢更糟。**该功能默认关闭**（`$PROACTIVE_REFRESH_MIN = 0`），代码保留供以后 NapCat 行为变化时再试。
 
 ### 3. 安全阀：别把自己折腾进风控
 
@@ -446,7 +457,7 @@ napcat-guardian/
 │       ├── kick-report.ps1          # 统计每次被踢时的会话寿命（只读）
 │       ├── experiment-compare.ps1   # 实验前后对比
 │       ├── set-o3hookmode.ps1       # o3HookMode 对照实验开关
-│       ├── recovery-sim.ps1         # 恢复状态机离线模拟（7 场景）
+│       ├── recovery-sim.ps1         # 恢复状态机离线模拟（8 场景）
 │       └── daily-report.py          # 每日 token/掉线数据汇总邮件
 ├── config/
 │   ├── guardian.example.json        # 通知 / token 配置模板（真实文件不进 git）
@@ -479,19 +490,14 @@ napcat-guardian/
 ### 第 1 步：准备配置
 
 1. 把本仓库下载/克隆到任意位置（建议纯英文路径，如 `D:\napcat-guardian`）。
-2. 打开 `scripts/runtime/guardian.ps1`，改顶部 **Configuration 区**这几项（其余保持默认即可）：
+2. 打开 `scripts/runtime/guardian.ps1`，只改顶部 **Configuration 区**这两项非密钥配置（其余保持默认即可）：
 
 ```powershell
 $QQ_UIN      = "YOUR_BOT_QQ"        # 机器人 QQ 号
 $NAPCAT_HOME = "D:\napcat"          # 部署根目录：日志/心跳/标志文件都写在这里
-$WEBUI_TOK   = "YOUR_WEBUI_TOKEN"   # NapCat WebUI token（在 NapCat 的 config/webui.json 里）
 ```
 
-其余路径（`NapCat.Shell\cache\qrcode.png`、`guardian.log`、`guardian.heartbeat`、
-`force-relaunch.flag`、`qrsync\login-state.json`、`qqdata` …）全部由 `$NAPCAT_HOME`
-自动派生，**不用再逐个改**；换机器只需要改上面第 2 行。
-
-3. 敏感项不要写进脚本，放到同目录的 `guardian.config.json`（该文件已被 `.gitignore` 忽略）：
+3. **密钥不要写进脚本**，放进同目录的 `guardian.config.json`（已被 `.gitignore` 忽略，缺项自动用默认值）：
 
 ```json
 {
@@ -501,6 +507,11 @@ $WEBUI_TOK   = "YOUR_WEBUI_TOKEN"   # NapCat WebUI token（在 NapCat 的 config
   "notifyNtfy": true,
   "notifyToast": true
 }
+```
+
+4. 其余路径（`NapCat.Shell\cache\qrcode.png`、`guardian.log`、`guardian.heartbeat`、
+`force-relaunch.flag`、`qrsync\login-state.json`、`qqdata` …）全部由 `$NAPCAT_HOME`
+自动派生，**不用再逐个改**；换机器只需要改这个文件。
 ```
 
 4. 确保 NapCat 已开启**本地 HTTP API**（默认 `http://127.0.0.1:3000`），参考 `config/napcat/onebot11.example.json`，复制到 NapCat 的 `config/` 并改名为 `onebot11_<你的机器人QQ>.json`。
@@ -650,7 +661,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File D:\napcat\guardian.ps1 -Test
 .\scripts\research\recovery-sim.ps1 -Guardian D:\napcat\guardian.ps1
 ```
 
-八个断言（7 个场景）：
+十个断言（8 个场景）：
 
 | 场景 | 期望 |
 |---|---|
@@ -661,6 +672,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File D:\napcat\guardian.ps1 -Test
 | 被踢后票据真的废了 | 返回 `need_scan` |
 | 假在线（1006514） | 只 RestartNapCat（日志 send-fail detected），不杀 QQ |
 | 桌面 QQ 正在用 | 返回 deferred，日志 deferring relaunch，**不**拉起机器人 |
+| 真正等登录函数：`online=true` 但 `loginError` 说失效 | 返回失败（不算恢复成功），后续走扫码 |
+| 真正等登录函数：登录成功且无错误 | 返回成功 |
 
 **它自己是验过的**：把快速通道改成不可达、把"码在刷新"判据改成恒假，模拟测试分别报 2 项 / 1 项 FAIL——也就是说这两个历史 bug 现在会被直接抓住。
 

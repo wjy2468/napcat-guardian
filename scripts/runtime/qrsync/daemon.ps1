@@ -132,7 +132,11 @@ if (Test-Path $cfgPath) {
     $j = Get-Content $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json
     if ($j.port) { $cfg.port = [int]$j.port }
     if ($j.qrFile) { $cfg.qrFile = "$($j.qrFile)" }
-    if ($j.providers) { $cfg.providers = @($j.providers | ForEach-Object { "$_" }) }
+    # 用属性是否存在判断，而不是真假值：providers: [] 是"明确关闭隧道"的写法，
+    # 过去这里会因为空数组为假而保留默认供应商，和安全说明正好相反。
+    if ($j.PSObject.Properties.Name -contains 'providers') {
+      $cfg.providers = @($j.providers | Where-Object { $_ } | ForEach-Object { "$_" })
+    }
     if ($j.ngrok) { $cfg.ngrok = @{ authToken = "$($j.ngrok.authToken)"; domain = "$($j.ngrok.domain)" } }
     if ($j.cloudflare) { $cfg.cloudflare = @{ namedTunnel = "$($j.cloudflare.namedTunnel)" } }
     if ($j.healthCheckSeconds) { $cfg.healthCheckSeconds = [int]$j.healthCheckSeconds }
@@ -147,6 +151,9 @@ $healthPath = "$($cfg.publicHealthPath)"
 if (-not $healthPath) { $healthPath = '/status' }
 $qrFile = $cfg.qrFile
 $services = @($cfg.providers)
+if ($services.Count -eq 0) {
+  Log '配置里 providers 为空：本次不启动任何公网隧道，只保留本地监听（127.0.0.1）' 'Yellow'
+}
 $healthEvery = [Math]::Max(30, [int]$cfg.healthCheckSeconds)
 
 $keyFile = Join-Path $root 'key.txt'
@@ -325,9 +332,12 @@ while ($true) {
     $node = Start-Node
   }
 
-  # 2) 隧道
+  # 2) 隧道（providers 为空 = 明确不要公网入口；已有隧道会被停掉）
   $needTunnel = $false
-  if (-not $tunnel) { $needTunnel = $true }
+  if ($services.Count -eq 0) {
+    if ($tunnel) { Stop-Proc $tunnel.proc; $tunnel = $null; Write-State '' $false '' 0 }
+  }
+  elseif (-not $tunnel) { $needTunnel = $true }
   elseif ($tunnel.proc.HasExited) {
     Log "隧道（$($tunnel.name)）断开，重连" 'Yellow'
     $needTunnel = $true
@@ -343,7 +353,9 @@ while ($true) {
         # 不用 Set-Content -Encoding utf8：PS 5.1 会写 BOM + 结尾换行，
         # 而 current-url.txt 常常被脚本/手机端直接当 URL 读，BOM 会让拼接出来的地址打不开。
         [IO.File]::WriteAllText((Join-Path $root 'current-url.txt'), $shown, (New-Object Text.ASCIIEncoding))
-        Log "公网地址：$shown" 'Cyan'
+        # 日志里不带 ?k=：daemon.log 会被快照/排障流程带走，密钥应该只存在于
+        # current-url.txt 这种被 .gitignore 忽略的本地文件里。
+        Log "公网地址：$($tunnel.url)/（完整带密钥链接见 current-url.txt）" 'Cyan'
       }
       $failStreak = 0
       $backoff = 5

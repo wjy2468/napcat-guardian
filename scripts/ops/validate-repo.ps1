@@ -170,19 +170,28 @@ if (-not $pythonExe) {
 }
 
 # ---------------------------------------------------------------- secret scan
-# Assembled from fragments on purpose: if the literals were written out in full,
-# this checker would report itself and every future copy of it.
-$secretPatterns = @(
-    ('3888' + '169425')
-    ('8a91' + 'ccbb67a2')
-    ('0uVJ' + 'kFHf')
-    ('umax' + 'fzdjhcgjdhai')
-    ('Jin' + ' Yang')
-    ('2775' + '626803@')
-    ('swampland' + '-abacus')
-    ('tTWT' + 'j6')
-    ('napcat' + '-jy-fmrlvqsxdi')
+# 规则只描述"长什么样"，永远不写真实值：检查器本身是公开文件，任何可还原的
+# 私有串都会成为新的泄漏源（这条规则本身是 2026-11-30 审查的 P0 修复）。
+# 命中时只报告规则名与文件，不回显匹配内容——失败信息会进 CI 日志和公开仓库。
+$secretRules = @(
+    @{ name = 'private-qq-mailbox'; pattern = '(?<![0-9])[1-9][0-9]{4,11}@qq\.com' }
+    @{ name = 'cn-mobile'; pattern = '(?<![0-9])1[3-9][0-9]{9}(?![0-9])' }
+    @{ name = 'tunnel-host'; pattern = '(?i)[a-z0-9][a-z0-9-]{2,}\.(?:ngrok-free\.app|ngrok-free\.dev|ngrok\.io|trycloudflare\.com|lhr\.life)' }
+    @{ name = 'user-profile-path'; pattern = '(?i)C:\\Users\\(?!(?:YOUR|Public\b|Default|All Users|<|%|\$))[A-Za-z0-9._-]{2,}' }
+    @{ name = 'assigned-secret'; pattern = '(?i)(?:token|secret|api[_-]?key|password|passwd|auth[_-]?code)\s*[:=]\s*["''](?!(?:YOUR|CHANGE|PLACEHOLDER|<|\$|%))[A-Za-z0-9_/+=-]{12,}["'']' }
 )
+
+# 文档里允许出现的示例值（example-*、your-*、xxx-* 等占位符）。
+$secretAllow = '(?i)(example|your|placeholder|x{3,}|\u2026|\.\.\.)'
+
+# 需要精确匹配的私有清单不放仓库：放在被 .gitignore 忽略的本地文件里，
+# 每行一个值（# 开头为注释）。CI 上没有这个文件，因此只跑上面的通用规则。
+$localDenyFile = Join-Path $Root '.secret-denylist.local'
+$localDeny = @()
+if (Test-Path -LiteralPath $localDenyFile) {
+    $localDeny = @(Get-Content -LiteralPath $localDenyFile -Encoding UTF8 |
+            Where-Object { $_.Trim() -and -not $_.TrimStart().StartsWith('#') })
+}
 
 $textFiles = Get-ChildItem -LiteralPath $Root -Recurse -File |
     Where-Object {
@@ -193,10 +202,14 @@ $textFiles = Get-ChildItem -LiteralPath $Root -Recurse -File |
 foreach ($f in $textFiles) {
     $rel = Get-Relative $f.FullName
     $text = [IO.File]::ReadAllText($f.FullName, [Text.UTF8Encoding]::new($false))
-    foreach ($p in $secretPatterns) {
-        if ($text.Contains($p)) {
-            Add-Failure 'secret' $rel "contains a private value: $p"
+    foreach ($rule in $secretRules) {
+        $hit = @([regex]::Matches($text, $rule.pattern) | Where-Object { $_.Value -notmatch $secretAllow })
+        if ($hit.Count -gt 0) {
+            Add-Failure 'secret' $rel ("matched rule: {0} ({1} hit(s))" -f $rule.name, $hit.Count)
         }
+    }
+    foreach ($v in $localDeny) {
+        if ($text.Contains($v)) { Add-Failure 'secret' $rel 'matched the local private-value list' }
     }
 }
 

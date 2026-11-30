@@ -14,6 +14,16 @@ scripts/guardian.local.ps1
 guardian.config.json
 
 # ===== qrsync runtime artifacts (secrets / machine-specific) =====
+# README 里启动的是 scripts/runtime/qrsync/，密钥与真实配置就生成在那里。
+scripts/runtime/qrsync/key.txt
+scripts/runtime/qrsync/config.json
+scripts/runtime/qrsync/current-url.txt
+scripts/runtime/qrsync/login-state.json
+scripts/runtime/qrsync/known_hosts
+scripts/runtime/qrsync/*.exe
+scripts/runtime/qrsync/*.log
+scripts/runtime/qrsync/tunnel-*.log*
+# 旧版目录（保留，防止从老版本升级的工作区把密钥提交进来）
 scripts/qrsync/key.txt
 scripts/qrsync/config.json
 scripts/qrsync/current-url.txt
@@ -22,6 +32,9 @@ scripts/qrsync/known_hosts
 scripts/qrsync/*.exe
 scripts/qrsync/*.log
 scripts/qrsync/tunnel-*.log*
+
+# ===== private exact-match denylist for validate-repo.ps1 =====
+.secret-denylist.local
 
 # ===== Windows / editor =====
 Thumbs.db

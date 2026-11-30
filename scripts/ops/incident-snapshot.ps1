@@ -146,8 +146,16 @@ if ($napLogs) {
 Save-Text 'summary.txt' (($summary -join [Environment]::NewLine) + [Environment]::NewLine)
 
 # ---------------------------------------------------------------- state files
-foreach ($name in @('metrics.json', 'kick.log', 'login-state.json', 'astrbot-state.json', 'tunnel-state.json', 'current-url.txt', 'key.txt', 'ntfy-down.until')) {
+foreach ($name in @('metrics.json', 'kick.log', 'login-state.json', 'astrbot-state.json', 'tunnel-state.json', 'ntfy-down.until')) {
     Save-JsonCopy (Join-Path $Root $name)
+}
+# 快照会被带走、分享给协作者，所以访问密钥（key.txt）绝不进快照；
+# 带 ?k= 的完整地址也只留脱敏版本。
+$curUrl = Join-Path $Root 'current-url.txt'
+if (Test-Path -LiteralPath $curUrl) {
+    $rawUrl = [IO.File]::ReadAllText($curUrl)
+    $maskedUrl = [regex]::Replace($rawUrl, '([?&]k=)[^&\s]+', '$1***')
+    Save-Text 'current-url.redacted.txt' ($maskedUrl + [Environment]::NewLine)
 }
 Save-JsonCopy (Join-Path $Root 'qrsync\login-state.json')
 Save-JsonCopy (Join-Path $Root 'qrsync\tunnel-state.json')

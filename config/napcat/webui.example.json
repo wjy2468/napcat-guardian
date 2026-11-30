@@ -1,5 +1,5 @@
 {
-    "host": "::",
+    "host": "127.0.0.1",
     "port": 6099,
     "token": "YOUR_WEBUI_TOKEN",
     "loginRate": 10,

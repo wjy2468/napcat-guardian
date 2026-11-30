@@ -40,6 +40,9 @@ New-Item -ItemType Directory -Path $fakeRoot -Force | Out-Null
 
 . $bodyFile
 
+# 真正的 Wait-Login 要在下面被桩掉之前抓住：场景 8 用它验证"恢复成功"的判据。
+$script:RealWaitLogin = ${function:Wait-Login}
+
 # ---- 桩：任何会动系统的函数都不许真的执行 ----
 $script:SimLog = New-Object System.Collections.Generic.List[string]
 function Write-Log { param([string]$m, [string]$level = 'INFO') $script:SimLog.Add([string]$m) }
@@ -161,7 +164,7 @@ Check 'kick + expired ticket → need_scan' ($r5 -eq 'need_scan') ("result=$r5")
 New-Scenario
 $script:Stub.Login = @{ login = $true; err = ''; qr = '' }
 $script:Stub.WaitLogin = $true
-$script:SendFailAts.Add((Get-Date))
+[void]$script:SendFailAts.Add((Get-Date))
 $r6 = Invoke-ConnectionReset
 $joined6 = $script:SimLog -join ' | '
 if ($VerboseLog) { Write-Host $joined6 }
@@ -178,8 +181,26 @@ if ($VerboseLog) { Write-Host $joined7 }
 Check 'desktop QQ running → deferred' (($r7 -eq 'deferred') -and ($joined7 -match 'deferring relaunch') -and -not ($joined7 -match 'Launch-NapCat')) ("result=$r7")
 function Test-ForeignQq { return $null }
 
+# ---- 场景 8：恢复成功的判据（走真正的 Wait-Login，不替换实现） ----
+# 审查 P0：旧实现看到 get_status.online 或 isLogin=true 就返回成功，而"僵死态"
+# 恰恰是 online=true + isLogin=true + loginError 非空。
+function Start-Sleep { param([int]$Seconds = 0, [int]$Milliseconds = 0) }
+function Wait-Login { param([int]$Seconds) & $script:RealWaitLogin -Seconds $Seconds }
+
+New-Scenario
+$script:Stub.Online = $true
+$script:Stub.Login = @{ login = $true; err = '登录状态已失效，请重新登录。'; qr = '' }
+$r8 = Wait-Login -Seconds 30
+Check 'real Wait-Login: online + login error is not success' ($r8 -eq $false) ("result=$r8")
+
+New-Scenario
+$script:Stub.Online = $true
+$script:Stub.Login = @{ login = $true; err = ''; qr = '' }
+$r9 = Wait-Login -Seconds 30
+Check 'real Wait-Login: healthy login is success' ($r9 -eq $true) ("result=$r9")
+
 Write-Host ''
-if ($fail -eq 0) { Write-Host 'RECOVERY-SIM PASSED (7 scenarios)'; $code = 0 }
+if ($fail -eq 0) { Write-Host 'RECOVERY-SIM PASSED (8 scenarios / 10 checks)'; $code = 0 }
 else { Write-Host ('RECOVERY-SIM FAILED (' + $fail + ' problem(s))'); $code = 1 }
 
 Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue

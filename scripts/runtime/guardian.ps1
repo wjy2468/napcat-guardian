@@ -686,6 +686,29 @@ function Get-LoginStatus
     catch { return $null }
 }
 
+# ---------------- 登录态判定：恢复"成功"的唯一判据 ----------------
+# 2026-11-30 审查 P0：以前 Wait-Login 看到 get_status.online 或 isLogin=true 就
+# 记恢复成功，而"僵死态"恰恰是 online=true + isLogin=true + loginError 非空。
+# 统一走这里：只有"已登录且没有登录错误"才算可用。
+function Get-LoginVerdict
+{
+    $ls = Get-LoginStatus
+    if ($ls -and $ls.err -match "失效|重新登录|expired|过期")
+    {
+        return @{ state = "need_scan"; err = $ls.err }
+    }
+    if ($ls -and $ls.login)
+    {
+        return @{ state = "online"; err = "" }
+    }
+    if (Get-Online)
+    {
+        # 客户端自报在线、WebUI 却没给出"已登录"：重连中或僵死态，不能算成功。
+        return @{ state = "zombie"; err = "" }
+    }
+    return @{ state = "waiting"; err = "" }
+}
+
 # ---------------- Check online via HTTP 3000 ----------------
 # Returns: $true / $false / $null (no response - worker likely dead)
 function Get-Online
@@ -998,7 +1021,16 @@ function Invoke-ConnectionReset
     }
     catch { Write-Log ("  restart call error: " + $_.Exception.Message) }
 
-    return (Wait-Login $WORKER_WAIT_SEC)
+    $ok = Wait-Login $WORKER_WAIT_SEC
+    if (-not $ok) { return $false }
+    # 发送失败触发的恢复：登录成功 ≠ 发得出去（僵死态的典型表现就是
+    # "isLogin=true 但消息发不出"），恢复出口必须再发一条探针复核。
+    if (Confirm-SendBroken)
+    {
+        Write-Log "  connection reset looked successful, but the follow-up probe still fails"
+        return $false
+    }
+    return $true
 }
 
 # 等登录恢复：返回 $true 表示已登录，$false 表示超时/需要扫码
@@ -1012,10 +1044,13 @@ function Wait-Login
         Start-Sleep -Seconds 15
         $waited += 15
         Write-Heartbeat
-        $online = Get-Online
-        if ($online) { return $true }
-        $ls = Get-LoginStatus
-        if ($ls -and $ls.login) { return $true }
+        $v = Get-LoginVerdict
+        if ($v.state -eq "online") { return $true }
+        if ($v.state -eq "need_scan")
+        {
+            Write-Log ("  login rejected while waiting: " + $v.err)
+            return $false
+        }
         # 中途补一次快速登录：NapCat 有时要等 worker 完全就绪才认缓存票
         if ($waited - $lastQuick -ge $QUICK_RETRY_SEC)
         {
@@ -1161,11 +1196,11 @@ function Launch-NapCat
         Start-Sleep -Seconds 15
         $waited += 15
         Write-Heartbeat
-        $ls = Get-LoginStatus
-        if ($ls -and $ls.login) { Write-Log "  logged in."; return "online" }
-        if ($ls -and $ls.err -match "失效|重新登录|expired|过期")
+        $v = Get-LoginVerdict
+        if ($v.state -eq "online") { Write-Log "  logged in."; return "online" }
+        if ($v.state -eq "need_scan")
         {
-            Write-Log ("  session expired: " + $ls.err)
+            Write-Log ("  session expired: " + $v.err)
             return "need_scan"
         }
         # 被踢之后票据大概率已经作废：只要二维码已经在刷新，就没必要让人干等完整的

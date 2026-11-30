@@ -11,6 +11,8 @@
  * 环境变量：
  *   QR_FILE      二维码路径（默认 NapCat 的 cache/qrcode.png）
  *   PORT         监听端口（默认 8430）
+ *   QR_HOST      监听地址（默认 127.0.0.1；要让公网隧道访问也必须保持回环，
+ *                隧道本身从本机发起连接，不需要监听 0.0.0.0/::）
  *   QR_KEY       访问密钥（默认读同目录 key.txt）
  *   IDLE_EXIT_MS 二维码停止刷新多久后自动退出（默认 300000 = 5min）
  */
@@ -23,6 +25,7 @@ const crypto = require('crypto');
 
 const QR_FILE = process.env.QR_FILE || 'D:/napcat/NapCat.Shell/cache/qrcode.png';
 const PORT = Number(process.env.PORT || 8430);
+const HOST = process.env.QR_HOST || '127.0.0.1';
 const IDLE_EXIT_MS = Number(process.env.IDLE_EXIT_MS || 300000);
 const LIVE_MS = 150000;    // 观察到 NapCat 约 2 分钟换一次码
 const STALE_MS = 300000;   // 超过这个年纪 = 这张码已经不会被接受了
@@ -283,8 +286,8 @@ const server = http.createServer((req, res) => {
   }
 });
 
-server.listen(PORT, '::', () => {
-  console.log(`[qrsync] listening on :${PORT}  key=${KEY.slice(0, 4)}****  qr=${QR_FILE}`);
+server.listen(PORT, HOST, () => {
+  console.log(`[qrsync] listening on ${HOST}:${PORT}  key=${KEY.slice(0, 4)}****  qr=${QR_FILE}`);
   const s = snapshot();
   console.log(`[qrsync] 初始状态 ${s.state} age=${s.ageMs === null ? 'n/a' : s.ageMs + 'ms'}`);
 });

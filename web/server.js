@@ -95,7 +95,12 @@ function saveKey(k) {
 function resolveKey() {
   if (process.env.WEB_KEY) return process.env.WEB_KEY.trim();
   const fromCfg = String(cfg.key || '').trim();
-  if (fromCfg) return fromCfg;
+  // 模板里的占位值（YOUR_*、CHANGE_ME、<...>、xxx）不是口令：原样复制模板
+  // 会得到一个公开可知的密钥，所以这里拒绝它并回落到"继承/自动生成"。
+  if (fromCfg && !/^(YOUR|CHANGE|PLACEHOLDER|<|X{3,}|x{3,})/i.test(fromCfg)) return fromCfg;
+  if (fromCfg) {
+    console.warn('[web-console] config.json 的 key 仍是模板占位值，已忽略并改用自动生成的密钥。');
+  }
   // 没有自己的配置就继承 qrsync 的 key，运维只需要记一个口令。
   try {
     const k = stripBom(fs.readFileSync(P.qrsyncKey, 'utf8')).trim();
@@ -614,8 +619,10 @@ function doGuardianStart() {
 }
 
 function doFullRestart() {
-  fs.writeFileSync(P.forceFlag, new Date().toISOString() + '\n', 'utf8');
+  // 先确认脚本存在再投递标志：否则页面报"找不到脚本"，守护却已经消费了标志，
+  // 下次轮询照样把 QQ 杀掉——操作者看到失败会再点一次。
   if (!fs.existsSync(P.restartScript)) throw new Error('找不到 restart_napcat.ps1');
+  fs.writeFileSync(P.forceFlag, new Date().toISOString() + '\n', 'utf8');
   const ps = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   spawnDetached(ps, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', P.restartScript]);
   return '已投递 force-relaunch.flag（由 restart_napcat.ps1 完成）。守卫下一轮会杀 QQ 并重新注入，1~3 分钟，期间可能要扫码。';
